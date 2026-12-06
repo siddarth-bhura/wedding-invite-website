@@ -2,7 +2,8 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+  const reduce = motionPreference.matches;
 
   /* ---------- Gate ---------- */
   const gate = $('#gate');
@@ -17,6 +18,39 @@
     if (music.paused) playMusic();
     else music.pause();
   });
+  const prepareAutoScroll = () => {
+    const controls = new AbortController();
+    const { signal } = controls;
+    const navigationKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Tab']);
+    let frame, startTime, startY;
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      controls.abort();
+    };
+    const advance = timestamp => {
+      startTime ??= timestamp;
+      const root = document.scrollingElement;
+      const bottom = root.scrollHeight - root.clientHeight;
+      const nextY = Math.min(bottom, startY + (timestamp - startTime) * .075);
+      window.scrollTo({ top: nextY, behavior: 'instant' });
+      if (nextY >= bottom) stop();
+      else frame = requestAnimationFrame(advance);
+    };
+    ['touchstart', 'wheel'].forEach(event => {
+      window.addEventListener(event, stop, { capture: true, passive: true, signal });
+    });
+    window.addEventListener('keydown', event => {
+      if (navigationKeys.has(event.key)) stop();
+    }, { capture: true, signal });
+    motionPreference.addEventListener('change', event => {
+      if (event.matches) stop();
+    }, { signal });
+    return () => {
+      if (signal.aborted) return;
+      startY = window.scrollY;
+      frame = requestAnimationFrame(advance);
+    };
+  };
   let opened = false;
   const openGate = () => {
     if (opened) return;
@@ -27,8 +61,20 @@
     }
     gate.classList.add('opening');
     document.body.classList.remove('locked');
-    window.scrollTo(0, 0);
-    setTimeout(() => gate.classList.add('done'), 2400);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    const startAutoScroll = motionPreference.matches ? null : prepareAutoScroll();
+    const gateTop = $('.gate-top', gate);
+    const finishOpening = () => {
+      clearTimeout(openingTimeout);
+      gateTop.removeEventListener('transitionend', onGateTransition);
+      gate.classList.add('done');
+      startAutoScroll?.();
+    };
+    const onGateTransition = event => {
+      if (event.target === gateTop && event.propertyName === 'transform') finishOpening();
+    };
+    const openingTimeout = setTimeout(finishOpening, motionPreference.matches ? 0 : 2400);
+    gateTop.addEventListener('transitionend', onGateTransition);
   };
   gate.addEventListener('click', openGate);
   document.addEventListener('keydown', e => {
